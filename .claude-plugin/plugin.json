@@ -1,0 +1,7 @@
+{
+  "name": "porter",
+  "version": "0.1.0",
+  "description": "Pair Claude Code with an nvim pane in tmux: edited files open beside Claude, and coach mode keeps Claude to suggestions.",
+  "license": "MIT",
+  "keywords": ["neovim", "tmux", "hooks"]
+}

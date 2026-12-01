@@ -1,0 +1,11 @@
+{
+  "name": "porter",
+  "owner": { "name": "arisros" },
+  "plugins": [
+    {
+      "name": "porter",
+      "source": "./",
+      "description": "Pair Claude Code with an nvim pane in tmux: edited files open beside Claude, and coach mode keeps Claude to suggestions."
+    }
+  ]
+}
