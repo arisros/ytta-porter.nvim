@@ -101,7 +101,7 @@ require("porter").setup({
 ## Development
 
 ```sh
-make test   # lua unit tests, then the tmux integration suite on a private server (-L porter-test)
+make test   # lua unit tests, bach unit tests for bin/porter, then the tmux integration suite (-L porter-test)
 ```
 
-The integration suite never talks to your running tmux server, and builds a fake `claude` with `cc`.
+`tests/porter.test.sh` uses [bach](https://bach.sh), vendored at `tests/vendor/bach.sh` (v0.7.2, MPL-2.0 or GPL-3.0), and needs bash 4.3 or newer. Every external command there is a dry run, so it checks which `tmux` and `nvim` calls `bin/porter` would make. The integration suite never talks to your running tmux server, and builds a fake `claude` with `cc`.

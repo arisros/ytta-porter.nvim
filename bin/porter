@@ -20,6 +20,10 @@ opt() { tmux show -pqv -t "$1" "$2" 2>/dev/null; }
 
 alive() { [ -n "$1" ] && tmux display -p -t "$1" '#{pane_id}' >/dev/null 2>&1; }
 
+# Wrapped so unit tests can mock them; bach cannot mock the [ builtin.
+is_socket() { [ -n "$1" ] && [ -S "$1" ]; }
+is_file() { [ -f "$1" ]; }
+
 # A follower sitting at a hit-enter prompt answers no RPC, so an unbounded client hangs forever.
 remote() {
   local sock=$1
@@ -52,7 +56,7 @@ unpair() {
 adopt_editor() {
   local claude=$1 id sock owner
   while IFS='|' read -r id sock owner; do
-    [ -n "$sock" ] && [ -S "$sock" ] || continue
+    is_socket "$sock" || continue
     if [ -n "$owner" ] && [ "$owner" != "$claude" ] && alive "$owner"; then
       continue
     fi
@@ -81,7 +85,7 @@ spawn_editor() {
   tmux set -p -t "$claude" @porter_owned 1
   tmux set -p -t "$id" @porter_claude "$claude"
   tmux set -p -t "$id" @porter_socket "$sock"
-  for _ in $(seq 30); do [ -S "$sock" ] && break; sleep 0.1; done
+  for _ in $(seq 30); do is_socket "$sock" && break; sleep 0.1; done
   printf '%s' "$id"
 }
 
@@ -102,7 +106,7 @@ follow() {
     if [ -n "$editor" ] && [ "$(opt "$claude" @porter_owned)" = 1 ]; then
       sock=$(opt "$editor" @porter_socket)
       # Killing only the pane leaves the --embed server orphaned and spinning.
-      [ -S "$sock" ] && remote "$sock" --remote-send '<C-\><C-n>:qa!<CR>'
+      is_socket "$sock" && remote "$sock" --remote-send '<C-\><C-n>:qa!<CR>'
       tmux kill-pane -t "$editor" 2>/dev/null
       rm -f "$sock"
     fi
@@ -118,7 +122,7 @@ follow() {
     NotebookEdit) file=$(jq -r '.tool_input.notebook_path // empty' <<<"$input") ;;
     *) exit 0 ;;
   esac
-  [ -f "$file" ] || exit 0
+  is_file "$file" || exit 0
 
   needle=$(jq -r '(.tool_input.new_string // .tool_input.edits[0].new_string // "") | split("\n") | map(select(test("\\S"))) | first // ""' <<<"$input")
   line=1
@@ -140,7 +144,7 @@ follow() {
   sock=""
   [ -n "$editor" ] && sock=$(opt "$editor" @porter_socket)
 
-  if [ -z "$editor" ] || [ ! -S "$sock" ]; then
+  if [ -z "$editor" ] || ! is_socket "$sock"; then
     unpair "$claude"
     if editor=$(adopt_editor "$claude"); then
       sock=$(opt "$editor" @porter_socket)
@@ -151,6 +155,11 @@ follow() {
     fi
   fi
 
+  show_in_editor "$claude" "$sock" "$file" "$line"
+}
+
+show_in_editor() {
+  local claude=$1 sock=$2 file=$3 line=$4
   local esc=${file//\'/\'\'}
   if [ "$(opt "$claude" @porter_owned)" = 1 ]; then
     remote "$sock" --remote-expr \
@@ -179,7 +188,7 @@ open() {
   fi
   file=$(opt "$claude" @porter_last_file)
   line=$(opt "$claude" @porter_last_line)
-  [ -f "$file" ] || file=""
+  is_file "$file" || file=""
   editor=$(spawn_editor "$claude" "$(tmux display -p -t "$claude" '#{pane_current_path}')" "$file" "${line:-1}") || exit 1
   tmux select-pane -t "$editor"
 }
@@ -241,13 +250,20 @@ toggle() {
   esac
 }
 
-cmd=${1:-}
-[ $# -gt 0 ] && shift
-case $cmd in
-  follow) follow ;;
-  guard) guard ;;
-  open) open "$@" ;;
-  coach) coach "$@" ;;
-  toggle) toggle "$@" ;;
-  *) echo "usage: porter follow | guard | open <pane> | coach <pane> [on|off] | toggle pane <pane> | toggle global" >&2; exit 2 ;;
-esac
+main() {
+  local cmd=${1:-}
+  [ $# -gt 0 ] && shift
+  case $cmd in
+    follow) follow ;;
+    guard) guard ;;
+    open) open "$@" ;;
+    coach) coach "$@" ;;
+    toggle) toggle "$@" ;;
+    *) echo "usage: porter follow | guard | open <pane> | coach <pane> [on|off] | toggle pane <pane> | toggle global" >&2; exit 2 ;;
+  esac
+}
+
+# Sourced by the unit tests for its functions only.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi
