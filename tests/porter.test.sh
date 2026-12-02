@@ -7,7 +7,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$root/tests/vendor/bach.sh"
 source "$root/bin/porter"
 
-panes_fmt='#{pane_id}|#{@porter_nvim}|#{@porter_claude}'
+panes_fmt='#{pane_id}|#{@porter_nvim}|#{@porter_claude}|#{@porter_socket}'
 
 # bach only mocks names that are not already defined as functions.
 unmock() { unset -f "$@"; }
@@ -26,6 +26,32 @@ test-adopt-skips-nvim-of-live-claude-assert() {
   tmux set -p -t %3 @porter_claude %1
   tmux set -p -t %3 @porter_socket /s/b.sock
   printf '%s' %3
+}
+
+test-adopt-shares-nvim-of-live-claude-when-it-is-the-only-one() {
+  unmock is_socket alive
+  @mock tmux list-panes -t %1 -F "$panes_fmt" === @stdout '%2||%9|/s/a.sock'
+  @mocktrue is_socket /s/a.sock
+  @mocktrue alive %9
+  adopt_editor %1
+}
+test-adopt-shares-nvim-of-live-claude-when-it-is-the-only-one-assert() {
+  tmux set -p -t %1 @porter_editor %2
+  tmux set -p -t %1 @porter_owned 0
+  printf '%s' %2
+}
+
+test-shared-editor-is-found-while-owner-lives() {
+  unmock opt alive
+  @mock opt %1 @porter_editor === @stdout %2
+  @mock opt %2 @porter_claude === @stdout %9
+  @mock opt %1 @porter_owned === @stdout 0
+  @mocktrue alive %2
+  @mocktrue alive %9
+  editor_of %1
+}
+test-shared-editor-is-found-while-owner-lives-assert() {
+  printf '%s' %2
 }
 
 test-adopt-takes-nvim-of-dead-claude() {

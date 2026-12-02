@@ -35,9 +35,24 @@ remote() {
 }
 
 editor_of() {
-  local id
+  local id owner
   id=$(opt "$1" @porter_editor)
-  alive "$id" && [ "$(opt "$id" @porter_claude)" = "$1" ] && printf '%s' "$id"
+  alive "$id" || return 1
+  owner=$(opt "$id" @porter_claude)
+  if [ "$owner" = "$1" ] || { [ "$(opt "$1" @porter_owned)" = 0 ] && alive "$owner"; }; then
+    printf '%s' "$id"
+  else
+    return 1
+  fi
+}
+
+# Another live Claude in the window that shares this editor, for SessionEnd to hand it to.
+sharer_of() {
+  local claude=$1 editor=$2 id shared
+  while IFS='|' read -r id shared; do
+    [ "$id" != "$claude" ] && [ "$shared" = "$editor" ] && printf '%s' "$id" && return 0
+  done < <(tmux list-panes -t "$claude" -F '#{pane_id}|#{@porter_editor}' 2>/dev/null)
+  return 1
 }
 
 unpair() {
@@ -51,13 +66,16 @@ unpair() {
   tmux set -pu -t "$1" @porter_owned 2>/dev/null
 }
 
-# An nvim with porter loaded announces its socket in @porter_nvim; take the first one
-# in the Claude pane's window that no other live Claude has claimed.
+# An nvim with porter loaded announces its socket in @porter_nvim. Claim the first one in the
+# Claude pane's window that no live Claude owns; failing that, share one a live Claude owns,
+# so a window never gets a second nvim.
 adopt_editor() {
-  local claude=$1 id sock owner
-  while IFS='|' read -r id sock owner; do
+  local claude=$1 id sock owner spawned shared=""
+  while IFS='|' read -r id sock owner spawned; do
+    sock=${sock:-$spawned}
     is_socket "$sock" || continue
     if [ -n "$owner" ] && [ "$owner" != "$claude" ] && alive "$owner"; then
+      [ -n "$shared" ] || shared=$id
       continue
     fi
     tmux set -p -t "$claude" @porter_editor "$id"
@@ -66,8 +84,11 @@ adopt_editor() {
     tmux set -p -t "$id" @porter_socket "$sock"
     printf '%s' "$id"
     return 0
-  done < <(tmux list-panes -t "$claude" -F '#{pane_id}|#{@porter_nvim}|#{@porter_claude}' 2>/dev/null)
-  return 1
+  done < <(tmux list-panes -t "$claude" -F '#{pane_id}|#{@porter_nvim}|#{@porter_claude}|#{@porter_socket}' 2>/dev/null)
+  [ -n "$shared" ] || return 1
+  tmux set -p -t "$claude" @porter_editor "$shared"
+  tmux set -p -t "$claude" @porter_owned 0
+  printf '%s' "$shared"
 }
 
 spawn_editor() {
@@ -103,6 +124,14 @@ follow() {
   if [ "$event" = "SessionEnd" ]; then
     [ "$(jq -r '.reason // empty' <<<"$input")" = "clear" ] && exit 0
     editor=$(editor_of "$claude")
+    local heir
+    if [ -n "$editor" ] && [ "$(opt "$editor" @porter_claude)" = "$claude" ] && heir=$(sharer_of "$claude" "$editor"); then
+      tmux set -p -t "$editor" @porter_claude "$heir"
+      tmux set -p -t "$heir" @porter_owned "$(opt "$claude" @porter_owned)"
+      tmux set -pu -t "$claude" @porter_editor 2>/dev/null
+      tmux set -pu -t "$claude" @porter_owned 2>/dev/null
+      exit 0
+    fi
     if [ -n "$editor" ] && [ "$(opt "$claude" @porter_owned)" = 1 ]; then
       sock=$(opt "$editor" @porter_socket)
       # Killing only the pane leaves the --embed server orphaned and spinning.
@@ -155,7 +184,7 @@ follow() {
     fi
   fi
 
-  show_in_editor "$claude" "$sock" "$file" "$line"
+  show_in_editor "$(opt "$editor" @porter_claude)" "$sock" "$file" "$line"
 }
 
 show_in_editor() {
