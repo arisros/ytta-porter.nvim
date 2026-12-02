@@ -56,6 +56,24 @@ check "no second editor" "$(T list-panes -t t | wc -l | tr -d ' ')" 2
 wait_for '[ "$(nv "$sock" "expand(\"%:t\")")" = b.txt ]' && ok "editor switched file" || fail "editor switched file"
 check "last file recorded" "$(opt "$claude" @porter_last_file)" "$work/b.txt"
 
+echo "# a second claude in the window shares the editor"
+claude2=$(T split-window -h -d -t "$claude" -P -F '#{pane_id}')
+edit_json "$work/a.txt" "two" | TMUX_PANE=$claude2 "$root/bin/porter" follow
+check "no third pane" "$(T list-panes -t t | wc -l | tr -d ' ')" 3
+check "second claude uses the same editor" "$(opt "$claude2" @porter_editor)" "$editor"
+wait_for '[ "$(nv "$sock" "expand(\"%:t\")")" = a.txt ]' && ok "shared editor follows the second claude" || fail "shared editor follows the second claude"
+
+echo "# the first claude ends: the editor stays and passes to the second"
+echo '{"hook_event_name":"SessionEnd","reason":"exit"}' | hook follow
+check "editor survives" "$(T display -p -t "$editor" '#{pane_id}' 2>/dev/null)" "$editor"
+check "editor handed over" "$(opt "$editor" @porter_claude)" "$claude2"
+check "second claude now owns it" "$(opt "$claude2" @porter_owned)" 1
+edit_json "$work/b.txt" "charlie" | hook follow
+check "first claude back as a sharer" "$(opt "$claude" @porter_editor)" "$editor"
+echo '{"hook_event_name":"SessionEnd","reason":"exit"}' | TMUX_PANE=$claude2 "$root/bin/porter" follow
+check "editor handed back" "$(opt "$editor" @porter_claude)" "$claude"
+T kill-pane -t "$claude2"
+
 echo "# coach mode guard"
 check "guard silent when off" "$(echo '{}' | hook guard)" ""
 "$root/bin/porter" coach "$editor" on >/dev/null
