@@ -1,9 +1,10 @@
 {
-  "name": "porter",
+  "name": "ytta-porter",
   "owner": { "name": "arisros" },
+  "description": "The nvim client for ytta: coach mode for Claude Code.",
   "plugins": [
     {
-      "name": "porter",
+      "name": "ytta-porter",
       "source": "./",
       "description": "Coach mode for Claude Code: keeps Claude to suggestions while you type the change in nvim. Edited files are opened by ytta."
     }

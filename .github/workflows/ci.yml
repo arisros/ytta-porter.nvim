@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # The release workflow dispatches CI for release PRs, which pull_request
+  # never sees because GITHUB_TOKEN pushes their commits.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, nvim ${{ matrix.nvim }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, nvim: stable, asset: nvim-linux-x86_64 }
+          - { os: ubuntu-latest, nvim: v0.11.0, asset: nvim-linux-x86_64 }
+          - { os: macos-latest, nvim: stable, asset: nvim-macos-arm64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install tmux and jq
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update && sudo apt-get install -y tmux jq
+          else
+            # bach needs bash 4.3 or newer; macOS ships 3.2.
+            brew install tmux jq bash
+          fi
+      - name: install nvim ${{ matrix.nvim }}
+        env:
+          NVIM: ${{ matrix.nvim }}
+          ASSET: ${{ matrix.asset }}
+        run: |
+          curl -fsSL "https://github.com/neovim/neovim/releases/download/$NVIM/$ASSET.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$ASSET/bin" >> "$GITHUB_PATH"
+      - run: nvim --version | head -1 && tmux -V && bash --version | head -1
+      - name: test (lua specs, bach unit tests, integration on a private tmux server)
+        run: make test
+
+  lint:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make lint

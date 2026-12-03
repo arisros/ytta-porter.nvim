@@ -1,4 +1,4 @@
-local config = require("porter.config")
+local config = require("ytta_porter.config")
 
 local M = {}
 
@@ -42,6 +42,43 @@ function M.send(pane, text)
     return false
   end
   return vim.system({ bin, "send", pane }, { text = true, stdin = text }):wait().code == 0
+end
+
+--- Call cb once ytta hears a session begin in pane, or with false after timeout_ms; asleep in tmux meanwhile.
+---@param cb fun(ok: boolean)
+function M.on_begin(pane, timeout_ms, cb)
+  local bin = M.bin()
+  if not bin then
+    return cb(false)
+  end
+  local done = false
+  local proc
+  local function finish(ok)
+    if done then
+      return
+    end
+    done = true
+    pcall(function()
+      proc:kill(15)
+    end)
+    vim.schedule(function()
+      cb(ok)
+    end)
+  end
+  proc = vim.system({ bin, "events", "--follow", "--json", "-n", "0", "--pane", pane }, {
+    text = true,
+    stdout = function(_, data)
+      for line in (data or ""):gmatch("[^\n]+") do
+        local ok, ev = pcall(vim.json.decode, line)
+        if ok and type(ev) == "table" and ev.event == "Begin" then
+          finish(true)
+        end
+      end
+    end,
+  })
+  vim.defer_fn(function()
+    finish(false)
+  end, timeout_ms)
 end
 
 return M

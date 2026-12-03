@@ -1,21 +1,22 @@
-local config = require("porter.config")
-local scope = require("porter.scope")
-local tmux = require("porter.tmux")
+local agent = require("ytta_porter.agent")
+local config = require("ytta_porter.config")
+local scope = require("ytta_porter.scope")
+local tmux = require("ytta_porter.tmux")
 
 local M = {}
 
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h")
-M.bin = root .. "/bin/porter"
+M.bin = root .. "/bin/ytta-porter"
 
 local function notify(msg, level)
-  vim.notify(msg, level or vim.log.levels.INFO, { title = "porter" })
+  vim.notify(msg, level or vim.log.levels.INFO, { title = "ytta-porter" })
 end
 
 local function in_tmux()
   if tmux.me() then
     return true
   end
-  notify("porter needs nvim running inside tmux", vim.log.levels.WARN)
+  notify("ytta-porter needs nvim running inside tmux", vim.log.levels.WARN)
   return false
 end
 
@@ -32,21 +33,22 @@ function M.coach_on()
   if not me then
     return false
   end
-  local claude = tmux.opt(me, "@porter_claude")
-  return claude ~= "" and tmux.opt(claude, "@porter_coach") == "on"
+  local paired = tmux.opt(me, "@ytta_porter_agent")
+  return paired ~= "" and tmux.opt(paired, "@ytta_porter_coach") == "on"
 end
 
---- Send `body` about the scope to the paired agent, starting Claude if there is none.
+--- Send `body` about the scope to the paired agent, starting the chosen agent if there is none.
 local function dispatch(sc, body)
   tmux.find(function(pane)
     if pane then
-      tmux.send(pane, M.mention(sc, tmux.claude_cwd(pane)) .. " " .. body)
+      tmux.send(pane, M.mention(sc, tmux.agent_cwd(pane)) .. " " .. body)
       return
     end
-    local started = tmux.spawn(M.mention(sc, vim.fn.getcwd()) .. " " .. body)
-    if not started then
-      notify("could not start Claude", vim.log.levels.ERROR)
-    end
+    tmux.spawn(M.mention(sc, vim.fn.getcwd()) .. " " .. body, function(_, err)
+      if err then
+        notify(err, vim.log.levels.ERROR)
+      end
+    end)
   end)
 end
 
@@ -56,7 +58,7 @@ local function with_scope(range, fn)
   end
   local sc = scope.get(range)
   if not sc then
-    notify("porter works on file buffers", vim.log.levels.WARN)
+    notify("ytta-porter works on file buffers", vim.log.levels.WARN)
     return
   end
   fn(sc)
@@ -158,7 +160,7 @@ end
 local function bin(args)
   local res = vim.system(vim.list_extend({ M.bin }, args), { text = true }):wait()
   if res.code ~= 0 then
-    notify(vim.trim(res.stderr or "porter failed"), vim.log.levels.ERROR)
+    notify(vim.trim(res.stderr or "ytta-porter failed"), vim.log.levels.ERROR)
   end
 end
 
@@ -172,6 +174,24 @@ function M.coach(state)
       return
     end
     bin({ "coach", pane, state or "toggle" })
+  end)
+end
+
+--- Pick the agent ytta-porter starts when the window has none, or set it by name.
+function M.choose_agent(name)
+  if name and name ~= "" then
+    if not config.options.agents[name] then
+      notify(("unknown agent %q"):format(name), vim.log.levels.WARN)
+      return
+    end
+    agent.save(name)
+    notify(name .. " starts when a window has no agent")
+    return
+  end
+  agent.choose(function(picked)
+    if picked then
+      notify(picked .. " starts when a window has no agent")
+    end
   end)
 end
 
@@ -196,6 +216,7 @@ local subcommands = {
   coach = function(a) M.coach(a ~= "" and a or nil) end,
   focus = function() M.focus() end,
   edits = function(a) M.show_edits(a) end,
+  agent = function(a) M.choose_agent(a) end,
 }
 
 local function complete(arglead, line)
@@ -211,7 +232,9 @@ local function complete(arglead, line)
   elseif words[2] == "coach" then
     list = { "on", "off" }
   elseif words[2] == "edits" then
-    list = edit_agents()
+    list = M.edit_agents()
+  elseif words[2] == "agent" then
+    list = vim.tbl_keys(config.options.agents)
   else
     return {}
   end
@@ -273,7 +296,7 @@ function M.on_edit(ev)
     elseif typing then
       tail = " · you are typing"
     elseif not moved then
-      tail = " · :Porter edits"
+      tail = " · :YttaPorter edits"
     end
     winbar(" " .. where .. "  " .. ev.agent .. tail, "YttaFollow")
   end)
@@ -297,7 +320,8 @@ function M.show_edits(filter)
   vim.cmd("copen")
 end
 
-local function edit_agents()
+--- The agents that made the reported edits, by name without their icon.
+function M.edit_agents()
   local seen, list = {}, {}
   for _, e in ipairs(M.edits) do
     local name = e.agent:gsub("^%S+%s+", "")
@@ -314,11 +338,11 @@ local function announce()
   if not me or vim.v.servername == "" then
     return
   end
-  vim.system({ "tmux", "set", "-p", "-t", me, "@porter_nvim", vim.v.servername })
+  vim.system({ "tmux", "set", "-p", "-t", me, "@ytta_porter_nvim", vim.v.servername })
   vim.api.nvim_create_autocmd("VimLeavePre", {
-    group = vim.api.nvim_create_augroup("porter_announce", { clear = true }),
+    group = vim.api.nvim_create_augroup("ytta_porter_announce", { clear = true }),
     callback = function()
-      vim.system({ "tmux", "set", "-pu", "-t", me, "@porter_nvim" }):wait(500)
+      vim.system({ "tmux", "set", "-pu", "-t", me, "@ytta_porter_nvim" }):wait(500)
     end,
   })
 end
@@ -327,11 +351,11 @@ function M.setup(opts)
   config.setup(opts)
   announce()
 
-  vim.api.nvim_create_user_command("Porter", function(cmd)
+  vim.api.nvim_create_user_command("YttaPorter", function(cmd)
     local sub, rest = cmd.args:match("^(%S+)%s*(.*)$")
     local fn = subcommands[sub or ""]
     if not fn then
-      notify("usage: Porter ask|do|suggest|check|coach|focus|edits", vim.log.levels.WARN)
+      notify("usage: YttaPorter ask|do|suggest|check|coach|focus|edits|agent", vim.log.levels.WARN)
       return
     end
     local range = cmd.range > 0 and { line1 = cmd.line1, line2 = cmd.line2 } or nil
@@ -341,7 +365,7 @@ function M.setup(opts)
   if config.options.autoreload then
     vim.o.autoread = true
     vim.api.nvim_create_autocmd({ "FocusGained", "BufEnter", "CursorHold" }, {
-      group = vim.api.nvim_create_augroup("porter_autoreload", { clear = true }),
+      group = vim.api.nvim_create_augroup("ytta_porter_autoreload", { clear = true }),
       callback = function()
         if vim.fn.getcmdwintype() == "" and vim.fn.mode() ~= "c" then
           vim.cmd("silent! checktime")

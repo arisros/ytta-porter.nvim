@@ -1,10 +1,10 @@
 {
-  "description": "porter.nvim: block edits in coach mode. Edited files are opened by ytta's editor follow.",
+  "description": "ytta-porter: block Claude's edits in coach mode. Edited files are opened by ytta's editor follow.",
   "hooks": {
     "PreToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit",
-        "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/porter\" guard", "timeout": 5 }]
+        "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/ytta-porter\" guard", "timeout": 5 }]
       }
     ]
   }
