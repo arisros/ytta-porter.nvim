@@ -12,7 +12,7 @@ local function eq(name, got, want)
   end
 end
 
-local scope = require("porter.scope")
+local scope = require("ytta_porter.scope")
 
 local src = {
   "local M = {}",
@@ -35,12 +35,22 @@ eq("function body line", { scope.enclosing_function(buf, 4) }, { 3, 7 })
 eq("function header line", { scope.enclosing_function(buf, 2) }, { 3, 7 })
 eq("outside any function", { scope.enclosing_function(buf, 8) }, {})
 
-local porter = require("porter")
+local porter = require("ytta_porter")
 local sc = { file = "/work/app/internal/retry.go", s = 42, e = 61 }
 eq("mention relative to cwd", porter.mention(sc, "/work/app"), "@internal/retry.go#L42-61")
 eq("mention outside cwd stays absolute", porter.mention(sc, "/other"), "@/work/app/internal/retry.go#L42-61")
 
-local tmux = require("porter.tmux")
+local config = require("ytta_porter.config")
+local agent = require("ytta_porter.agent")
+config.setup({ agent = "codex" })
+eq("configured agent wins", agent.current(), "codex")
+config.setup({ agent = "nope" })
+eq("an unknown agent is ignored", agent.current(), nil)
+agent.save("agy")
+eq("the picked agent is remembered", agent.current(), "agy")
+config.setup()
+
+local tmux = require("ytta_porter.tmux")
 eq("claude by name", tmux.is_claude_cmd("claude"), true)
 eq("claude by version", tmux.is_claude_cmd("2.1.331"), true)
 eq("shell is not claude", tmux.is_claude_cmd("zsh"), false)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Drives bin/porter and the nvim side against a private tmux server. Never touches the live one.
+# Drives bin/ytta-porter and the nvim side against a private tmux server. Never touches the live one.
 # shellcheck disable=SC2034 # variables read inside wait_for eval strings
 set -u
 
@@ -8,17 +8,18 @@ work="$(mktemp -d)"
 export TMPDIR="$work/tmp"
 mkdir -p "$TMPDIR" "$work/bin" "$work/xdg"
 export XDG_CONFIG_HOME="$work/xdg" XDG_DATA_HOME="$work/xdg" XDG_STATE_HOME="$work/xdg"
-export NVIM_APPNAME=porter-test
+export NVIM_APPNAME=ytta-porter-test
 # tmux names a pane after the binary's own name, and macOS kills a copied /bin/cat, so build one.
 printf '#include <stdio.h>\nint main(void){int c;while((c=getchar())!=EOF){putchar(c);fflush(stdout);}return 0;}\n' >"$work/claude.c"
 cc -o "$work/bin/claude" "$work/claude.c" || { echo "need a C compiler for the fake claude"; exit 1; }
+cc -o "$work/bin/agy" "$work/claude.c"
 export PATH="$work/bin:$PATH"
 
-T() { tmux -L porter-test "$@"; }
-cleanup() { T kill-server 2>/dev/null; rm -rf "$work"; }
+T() { tmux -L ytta-porter-test "$@"; }
+cleanup() { T kill-server 2>/dev/null; sleep 0.2; rm -rf "$work"; }
 trap cleanup EXIT
 
-T -f /dev/null new -d -s t -x 220 -y 50 -c "$work"
+T -f /dev/null new -d -s t -x 220 -y 50 -c "$work" "$work/bin/claude"
 T set -g pane-border-status top
 sock_path=$(T display -p '#{socket_path}')
 export TMUX="$sock_path,0,0"
@@ -36,122 +37,106 @@ claude=$(T display -p -t t '#{pane_id}')
 printf 'one\ntwo\nthree\nfour\nfive\n' >"$work/a.txt"
 printf 'alpha\nbravo\ncharlie\n' >"$work/b.txt"
 
-hook() { TMUX_PANE=$claude "$root/bin/porter" "$@"; }
-edit_json() { jq -nc --arg f "$1" --arg s "$2" --arg cwd "$work" \
-  '{hook_event_name:"PostToolUse", tool_name:"Edit", cwd:$cwd, tool_input:{file_path:$f, new_string:$s}}'; }
-
-echo "# Claude first: an edit spawns an owned editor on the left"
-edit_json "$work/a.txt" "four" | hook follow
-editor=$(opt "$claude" @porter_editor)
-sock=$(opt "$editor" @porter_socket)
+echo "# ytta-porter open: an editor beside the agent, and back"
+"$root/bin/ytta-porter" open "$claude"
+editor=$(opt "$claude" @ytta_porter_editor)
 check "editor recorded" "$([ -n "$editor" ] && echo yes)" yes
-check "editor owned" "$(opt "$claude" @porter_owned)" 1
-check "editor points back" "$(opt "$editor" @porter_claude)" "$claude"
-check "editor is left of claude" "$(T display -p -t "$editor" '#{pane_left}')" 0
-wait_for '[ "$(nv "$sock" "line(\".\")")" = 4 ]' && ok "cursor on edited line" || fail "cursor on edited line"
-
-echo "# second edit reuses the editor"
-edit_json "$work/b.txt" "charlie" | hook follow
-check "no second editor" "$(T list-panes -t t | wc -l | tr -d ' ')" 2
-wait_for '[ "$(nv "$sock" "expand(\"%:t\")")" = b.txt ]' && ok "editor switched file" || fail "editor switched file"
-check "last file recorded" "$(opt "$claude" @porter_last_file)" "$work/b.txt"
-
-echo "# a second claude in the window shares the editor"
-claude2=$(T split-window -h -d -t "$claude" -P -F '#{pane_id}')
-edit_json "$work/a.txt" "two" | TMUX_PANE=$claude2 "$root/bin/porter" follow
-check "no third pane" "$(T list-panes -t t | wc -l | tr -d ' ')" 3
-check "second claude uses the same editor" "$(opt "$claude2" @porter_editor)" "$editor"
-wait_for '[ "$(nv "$sock" "expand(\"%:t\")")" = a.txt ]' && ok "shared editor follows the second claude" || fail "shared editor follows the second claude"
-
-echo "# the first claude ends: the editor stays and passes to the second"
-echo '{"hook_event_name":"SessionEnd","reason":"exit"}' | hook follow
-check "editor survives" "$(T display -p -t "$editor" '#{pane_id}' 2>/dev/null)" "$editor"
-check "editor handed over" "$(opt "$editor" @porter_claude)" "$claude2"
-check "second claude now owns it" "$(opt "$claude2" @porter_owned)" 1
-edit_json "$work/b.txt" "charlie" | hook follow
-check "first claude back as a sharer" "$(opt "$claude" @porter_editor)" "$editor"
-echo '{"hook_event_name":"SessionEnd","reason":"exit"}' | TMUX_PANE=$claude2 "$root/bin/porter" follow
-check "editor handed back" "$(opt "$editor" @porter_claude)" "$claude"
-T kill-pane -t "$claude2"
+check "editor owned" "$(opt "$claude" @ytta_porter_owned)" 1
+check "editor is left of the agent" "$(T display -p -t "$editor" '#{pane_left}')" 0
+"$root/bin/ytta-porter" open "$editor"
+check "open from the editor goes to its agent" "$(T display -p '#{pane_id}')" "$claude"
+"$root/bin/ytta-porter" open "$claude"
+check "open from the agent goes to its editor" "$(T display -p '#{pane_id}')" "$editor"
+T kill-pane -t "$editor"
+T set -pu -t "$claude" @ytta_porter_editor
 
 echo "# coach mode guard"
+hook() { TMUX_PANE=$claude "$root/bin/ytta-porter" "$@"; }
 check "guard silent when off" "$(echo '{}' | hook guard)" ""
-"$root/bin/porter" coach "$editor" on >/dev/null
-check "coach set on the claude pane via editor" "$(opt "$claude" @porter_coach)" on
+"$root/bin/ytta-porter" coach "$claude" on >/dev/null
 check "guard denies edits" "$(echo '{}' | hook guard | jq -r .hookSpecificOutput.permissionDecision)" deny
-"$root/bin/porter" coach "$claude" off >/dev/null
+"$root/bin/ytta-porter" coach "$claude" off >/dev/null
 check "coach off" "$(echo '{}' | hook guard)" ""
 
-echo "# claude started inside nvim is ignored"
-edit_json "$work/a.txt" "one" | CLAUDE_CODE_SSE_PORT=1 hook follow
-check "sse port skips" "$(opt "$claude" @porter_last_file)" "$work/b.txt"
-
-echo "# session end closes the owned editor"
-echo '{"hook_event_name":"SessionEnd","reason":"exit"}' | hook follow
-wait_for '[ "$(T list-panes -t t | wc -l | tr -d " ")" = 1 ]' && ok "owned editor closed" || fail "owned editor closed"
-check "pair cleared" "$(opt "$claude" @porter_editor)" ""
-
-echo "# porter open reopens at the last file"
-TMUX_PANE=$claude "$root/bin/porter" open "$claude"
-editor=$(opt "$claude" @porter_editor)
-sock=$(opt "$editor" @porter_socket)
-wait_for '[ "$(nv "$sock" "expand(\"%:t\")")" = b.txt ]' && ok "open at last file" || fail "open at last file"
-echo '{"hook_event_name":"SessionEnd","reason":"exit"}' | hook follow
-wait_for '[ "$(T list-panes -t t | wc -l | tr -d " ")" = 1 ]'
-
-echo "# editor first: the user's own nvim, paired from nvim"
+echo "# your own nvim with ytta-porter: announces its socket, finds the only Claude without ytta"
 usock="$work/user.sock"
 user=$(T split-window -h -b -d -t "$claude" -P -F '#{pane_id}' \
-  nvim --listen "$usock" --cmd "set rtp^=$root" -c "lua require('porter').setup()" "$work/a.txt")
+  nvim --listen "$usock" --cmd "set rtp^=$root" -c "lua require('ytta_porter').setup()" "$work/a.txt")
 wait_for '[ -S "$usock" ]'
-wait_for '[ "$(opt "$user" @porter_nvim)" = "$usock" ]' && ok "nvim announces its socket" || fail "nvim announces its socket"
-T respawn-pane -k -t "$claude" "$work/bin/claude"
-wait_for '[ "$(T display -p -t "$claude" "#{pane_current_command}")" = claude ]'
-TMUX_PANE=$user nvim --clean --headless --listen "$work/h.sock" --cmd "set rtp^=$root" \
-  -c "lua require('porter.tmux').find(function(p) io.stdout:write(p or 'none') end)" -c 'qa!' >"$work/find.out" 2>&1
+wait_for '[ "$(opt "$user" @ytta_porter_nvim)" = "$usock" ]' && ok "nvim announces its socket" || fail "nvim announces its socket"
+TMUX_PANE=$user nvim --clean --headless --cmd "set rtp^=$root" \
+  -c "lua require('ytta_porter.tmux').find(function(p) io.stdout:write(p or 'none') end)" -c 'qa!' >"$work/find.out" 2>&1
 check "find pairs the only claude" "$(cat "$work/find.out")" "$claude"
-check "pair not owned" "$(opt "$claude" @porter_owned)" 0
-check "user editor recorded" "$(opt "$claude" @porter_editor)" "$user"
-nv "$usock" 'execute("normal! 2G")' >/dev/null
-T set -p -t "$user" @porter_socket "$usock"
-edit_json "$work/a.txt" "five" | hook follow
-check "no follower spawned" "$(T list-panes -t t | wc -l | tr -d ' ')" 2
-wait_for '[ "$(nv "$usock" "line(\".\")")" = 5 ]' && ok "user nvim jumps in normal mode" || fail "user nvim jumps in normal mode"
+check "user editor recorded" "$(opt "$claude" @ytta_porter_editor)" "$user"
+
+echo "# with ytta: any agent ytta tracks, and prompts go through ytta send"
+agy=$(T split-window -h -d -t "$claude" -P -F '#{pane_id}' "$work/bin/agy")
+cat >"$work/bin/ytta" <<EOF
+#!/bin/sh
+case "\$1" in
+list) printf '%s' '[{"pane":"$agy","agent":"agy","name":"billing","state":"idle"},{"pane":"%99","agent":"codex","name":"elsewhere","state":"idle"}]' ;;
+send) cat > "$work/sent" ;;
+esac
+EOF
+chmod +x "$work/bin/ytta"
+T set -g @ytta_bin "$work/bin/ytta"
+TMUX_PANE=$user nvim --clean --headless --cmd "set rtp^=$root" \
+  -c "lua io.stdout:write(vim.inspect(vim.tbl_map(function(a) return a.agent end, require('ytta_porter.tmux').window_agents())))" \
+  -c 'qa!' >"$work/agents.out" 2>&1
+check "ytta's agents in this window only" "$(cat "$work/agents.out")" '{ "agy" }'
+TMUX_PANE=$user nvim --clean --headless --cmd "set rtp^=$root" \
+  -c "lua require('ytta_porter.tmux').send('$agy', '@a.txt#L1-2 why?')" -c 'qa!'
+check "prompt sent through ytta" "$(cat "$work/sent" 2>/dev/null)" "@a.txt#L1-2 why?"
+T set -gu @ytta_bin
+
+echo "# on_edit: ytta reports an agent's edit"
+edit() { nv "$usock" "luaeval('require(\"ytta_porter\").on_edit(_A)', {'file': '$1', 'line': $2, 'agent': '▲ agy', 'label': '▲ agy · t · main', 'move': $3})" >/dev/null; }
+edit "$work/b.txt" 3 v:true
+wait_for '[ "$(nv "$usock" "expand(\"%:t\") .. \":\" .. line(\".\")")" = b.txt:3 ]' && ok "followed agent moves the cursor" || fail "followed agent moves the cursor"
+wait_for '[ -n "$(nv "$usock" "&l:winbar")" ]'
+case "$(nv "$usock" "&l:winbar")" in *"b.txt:3  ▲ agy"*) ok "winbar names the file and the agent" ;; *) fail "winbar: $(nv "$usock" "&l:winbar")" ;; esac
+edit "$work/a.txt" 2 v:false
+wait_for '[ "$(nv "$usock" "len(getqflist())")" = 2 ]' && ok "every edit in the quickfix list" || fail "every edit in the quickfix list"
+check "a queued edit leaves the cursor" "$(nv "$usock" 'expand("%:t") .. ":" .. line(".")')" "b.txt:3"
+case "$(nv "$usock" "&l:winbar")" in *"queued"*) ok "winbar says queued" ;; *) fail "winbar: $(nv "$usock" "&l:winbar")" ;; esac
 nvim --server "$usock" --remote-send 'i' 2>/dev/null
 wait_for '[ "$(nv "$usock" "mode()")" = i ]'
-edit_json "$work/a.txt" "two" | hook follow
+edit "$work/a.txt" 4 v:true
 sleep 0.3
-check "user nvim left alone while typing" "$(nv "$usock" 'mode()') $(nv "$usock" 'line(".")')" "i 5"
+check "never moves while you type" "$(nv "$usock" 'mode()') $(nv "$usock" 'line(".")')" "i 3"
 nvim --server "$usock" --remote-send '<Esc>' 2>/dev/null
-echo '{"hook_event_name":"SessionEnd","reason":"exit"}' | hook follow
-check "user editor survives session end" "$(T display -p -t "$user" '#{pane_id}' 2>/dev/null)" "$user"
+wait_for '[ "$(nv "$usock" "mode()")" = n ]'
+nv "$usock" 'execute("YttaPorter edits agy")' >/dev/null
+check ":YttaPorter edits lists them" "$(nv "$usock" 'getqflist({"title": 1}).title') $(nv "$usock" 'len(getqflist())')" "ytta edits: agy 3"
 
-echo "# claude first with an nvim already in the window: adopt it, no split"
-edit_json "$work/b.txt" "bravo" | hook follow
-check "adopted, no follower spawned" "$(T list-panes -t t | wc -l | tr -d ' ')" 2
-check "adopted editor recorded" "$(opt "$claude" @porter_editor)" "$user"
-check "adopted editor not owned" "$(opt "$claude" @porter_owned)" 0
-wait_for '[ "$(nv "$usock" "expand(\"%:t\")")" = b.txt ]' && ok "adopted nvim opens the file" || fail "adopted nvim opens the file"
-echo '{"hook_event_name":"SessionEnd","reason":"exit"}' | hook follow
-check "adopted editor survives session end" "$(T display -p -t "$user" '#{pane_id}' 2>/dev/null)" "$user"
-
-echo "# send pastes the question into the claude pane"
-T respawn-pane -k -t "$claude" "'$work/bin/claude' > '$work/claude.log'"
-wait_for '[ "$(T display -p -t "$claude" "#{pane_current_command}")" = claude ]'
-TMUX_PANE=$user nvim --clean --headless --cmd "set rtp^=$root" \
-  -c "lua require('porter.tmux').send('$claude', '@a.txt#L1-2 why?')" -c 'sleep 300m' -c 'qa!'
-wait_for 'grep -q "@a.txt#L1-2 why?" "$work/claude.log"' && ok "question delivered" || fail "question delivered"
-
-echo "# spawn starts claude on the right with the prompt"
+echo "# spawn starts the chosen agent on the right with the prompt"
 T kill-pane -t "$claude"
-TMUX_PANE=$user nvim --clean --headless --cmd "set rtp^=$root" \
-  -c "lua require('porter.config').setup({ claude_cmd = [[sh -c 'printf %s \"\$0\" > $work/spawn.log; exec $work/bin/claude']] })" \
-  -c "lua io.stdout:write(require('porter.tmux').spawn('@a.txt#L1-1 hi') or 'none')" -c 'qa!' >"$work/spawn.out" 2>&1
-new=$(cat "$work/spawn.out")
+T kill-pane -t "$agy"
+spawn() {
+  TMUX_PANE=$user nvim --clean --headless --cmd "set rtp^=$root" \
+    -c "lua require('ytta_porter.config').setup($1)" \
+    -c "lua require('ytta_porter.tmux').spawn('@a.txt#L1-1 hi', function(p, err) io.stdout:write(err or p or 'none'); vim.cmd('qa!') end)" \
+    >"$work/spawn.out" 2>&1
+  cat "$work/spawn.out"
+}
+new=$(spawn "{ agent = 'fake', agents = { fake = { cmd = [[sh -c 'printf %s \"\$0\" > $work/spawn.log; exec $work/bin/claude']], prompt_arg = true } } }")
 wait_for '[ -s "$work/spawn.log" ]'
-check "prompt passed to claude" "$(cat "$work/spawn.log")" "@a.txt#L1-1 hi"
-check "claude is right of editor" "$([ "$(T display -p -t "$new" '#{pane_left}')" -gt 0 ] && echo yes)" yes
-check "spawned claude paired" "$(opt "$user" @porter_claude)" "$new"
+check "prompt passed as an argument" "$(cat "$work/spawn.log")" "@a.txt#L1-1 hi"
+check "agent is right of the editor" "$([ "$(T display -p -t "$new" '#{pane_left}')" -gt 0 ] && echo yes)" yes
+check "spawned agent paired" "$(opt "$user" @ytta_porter_agent)" "$new"
+T kill-pane -t "$new"
+
+cat >"$work/bin/ytta" <<EOF
+#!/bin/sh
+case "\$1" in
+events) printf '%s\n' '{"event":"Begin"}'; exec sleep 5 ;;
+send) cat > "$work/sent.spawn" ;;
+esac
+EOF
+T set -g @ytta_bin "$work/bin/ytta"
+new=$(spawn "{ agent = 'agy', agents = { agy = { cmd = '$work/bin/agy' } } }")
+check "an agent without a prompt argument gets it through ytta send" "$(cat "$work/sent.spawn" 2>/dev/null)" "@a.txt#L1-1 hi"
+check "that agent is paired too" "$(opt "$user" @ytta_porter_agent)" "$new"
 
 echo
 if [ "$failures" -gt 0 ]; then

@@ -29,7 +29,7 @@ function M.enclosing_function(buf, row)
   end
 end
 
----@class porter.Scope
+---@class ytta_porter.Scope
 ---@field buf integer
 ---@field file string absolute path
 ---@field s integer 1-based
@@ -37,7 +37,7 @@ end
 
 --- Selection or command range first, then the enclosing function, then the cursor line.
 ---@param range? {line1:integer, line2:integer}
----@return porter.Scope?
+---@return ytta_porter.Scope?
 function M.get(range)
   local buf = vim.api.nvim_get_current_buf()
   local file = vim.api.nvim_buf_get_name(buf)
@@ -63,7 +63,7 @@ function M.get(range)
   return { buf = buf, file = file, s = s, e = e }
 end
 
----@param scope porter.Scope
+---@param scope ytta_porter.Scope
 function M.diagnostics(scope)
   local out = {}
   for _, d in ipairs(vim.diagnostic.get(scope.buf)) do

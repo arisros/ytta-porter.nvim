@@ -1,7 +1,8 @@
 {
-  "name": "porter",
+  "name": "ytta-porter",
   "version": "0.1.0",
-  "description": "Pair Claude Code with an nvim pane in tmux: edited files open beside Claude, and coach mode keeps Claude to suggestions.",
+  "description": "Coach mode for Claude Code: keeps Claude to suggestions while you type the change in nvim. Edited files are opened by ytta.",
+  "author": { "name": "arisros" },
   "license": "MIT",
-  "keywords": ["neovim", "tmux", "hooks"]
+  "keywords": ["neovim", "tmux", "hooks", "ytta"]
 }

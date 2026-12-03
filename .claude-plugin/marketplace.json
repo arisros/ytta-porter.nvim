@@ -1,11 +1,12 @@
 {
-  "name": "porter",
+  "name": "ytta-porter",
   "owner": { "name": "arisros" },
+  "description": "The nvim client for ytta: coach mode for Claude Code.",
   "plugins": [
     {
-      "name": "porter",
+      "name": "ytta-porter",
       "source": "./",
-      "description": "Pair Claude Code with an nvim pane in tmux: edited files open beside Claude, and coach mode keeps Claude to suggestions."
+      "description": "Coach mode for Claude Code: keeps Claude to suggestions while you type the change in nvim. Edited files are opened by ytta."
     }
   ]
 }

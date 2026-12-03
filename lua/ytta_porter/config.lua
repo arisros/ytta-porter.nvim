@@ -1,14 +1,26 @@
 local M = {}
 
 M.defaults = {
-  claude_cmd = "claude",
-  -- Width of the Claude pane when porter has to start one.
-  claude_size = "40%",
-  -- Reload buffers changed on disk (by Claude) on focus, buffer enter and idle.
+  -- Agents ytta-porter can start, by name. prompt_arg: the agent takes its first prompt as an
+  -- argument; others get it through ytta send once ytta sees the session start.
+  agents = {
+    claude = { cmd = "claude", prompt_arg = true },
+    codex = { cmd = "codex", prompt_arg = true },
+    gemini = { cmd = "gemini" },
+    agy = { cmd = "agy" },
+    opencode = { cmd = "opencode" },
+  },
+  -- The agent to start when the window has none; nil asks once and remembers the answer.
+  agent = nil,
+  -- Width of the agent pane when ytta-porter has to start one.
+  agent_size = "40%",
+  -- Reload buffers changed on disk (by an agent) on focus, buffer enter and idle.
   autoreload = true,
-  -- When Claude edits a file and this nvim is its editor: "open" jumps there unless you are
-  -- typing or the current buffer has unsaved changes; "notify" only reports it.
+  -- When ytta reports an agent's edit to this nvim: "open" jumps there unless you are
+  -- typing or the current buffer has unsaved changes; "notify" only lists it.
   follow = "open",
+  -- The ytta binary; nil finds the one ytta's tmux plugin recorded, then ytta on PATH.
+  ytta_cmd = nil,
   ask_prefix = "Explain only, do not edit files.",
   coach_prefix = "Coach me: do not edit files, I will type the change myself.",
   coach_levels = {

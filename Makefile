@@ -1,10 +1,12 @@
-.PHONY: test lint
+.PHONY: test lint validate
 
 test:
-	nvim --clean -l tests/scope_spec.lua
-	tests/porter.test.sh
+	XDG_STATE_HOME="$$(mktemp -d)" nvim --clean -l tests/scope_spec.lua
+	tests/ytta-porter.test.sh
 	tests/integration.sh
 
 lint:
-	shellcheck -x --severity=warning bin/porter porter.tmux tests/integration.sh tests/porter.test.sh
+	shellcheck -x --severity=warning bin/ytta-porter ytta-porter.tmux tests/integration.sh tests/ytta-porter.test.sh
+
+validate:
 	claude plugin validate .
