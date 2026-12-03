@@ -1,8 +1,15 @@
 {
   "name": "ytta-porter",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Coach mode for Claude Code: keeps Claude to suggestions while you type the change in nvim. Edited files are opened by ytta.",
-  "author": { "name": "arisros" },
+  "author": {
+    "name": "arisros"
+  },
   "license": "MIT",
-  "keywords": ["neovim", "tmux", "hooks", "ytta"]
+  "keywords": [
+    "neovim",
+    "tmux",
+    "hooks",
+    "ytta"
+  ]
 }
