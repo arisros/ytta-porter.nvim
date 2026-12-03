@@ -1,12 +1,24 @@
-# ytta-porter.nvim
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-lockup-dark.svg">
+    <img alt="ytta-porter" src="docs/img/logo-lockup-light.svg" width="300">
+  </picture>
+</h1>
 
-The nvim client for [ytta](https://github.com/arisros/ytta): talk to the coding agents in your tmux window from the code you are reading, and review what they change as they change it.
+<p align="center">The nvim client for <a href="https://github.com/arisros/ytta">ytta</a>: talk to the coding agents in your tmux window from the code you are reading, and review what they change as they change it.</p>
+
+<p align="center">
+  <a href="https://github.com/arisros/ytta-porter.nvim/actions/workflows/ci.yml"><img src="https://github.com/arisros/ytta-porter.nvim/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/arisros/ytta-porter.nvim/releases"><img src="https://img.shields.io/github/v/release/arisros/ytta-porter.nvim?sort=semver" alt="Release"></a>
+  <img src="https://img.shields.io/badge/nvim-0.11%2B-57a143" alt="nvim 0.11+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
+</p>
 
 - **Editor first**: ask about the function under the cursor and ytta-porter sends it to an agent in this window (Claude Code, Codex, Gemini CLI, Antigravity, opencode, any agent ytta tracks), or starts the agent you picked on the right.
 - **Agent first**: ytta's editor follow opens each file an agent edits in this nvim, at the changed line, and ytta-porter keeps a review list of every edit by agent.
 - **Coach mode**: Claude suggests, you type. A hook blocks Claude's file edits while it is on.
 
-Named after the porters on Rinjani, who carry the load beside you so you can keep your eyes on the trail.
+Named after the porters on Rinjani, who carry the load beside you so you can keep your eyes on the trail. The logo is ytta's panes hung from a porter's bamboo pole, its ends the `<` `>` of the code you carry back and forth.
 
 ```mermaid
 flowchart TB
