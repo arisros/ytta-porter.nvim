@@ -1,15 +1,12 @@
 #!/usr/bin/env bash
-# porter: pair an nvim pane (left) with a Claude Code pane (right) in tmux.
+# porter: pair an nvim pane (left) with an agent pane (right) in tmux. ytta opens the files agents edit.
 #
-#   porter follow              Claude Code hook (PostToolUse, SessionEnd), JSON on stdin
 #   porter guard               Claude Code hook (PreToolUse): deny edits in coach mode
-#   porter open <pane>         focus the paired pane, or open an editor at the last edited file
+#   porter open <pane>         focus the paired pane, or open an editor beside the agent
 #   porter coach <pane> [on|off]  toggle coach mode for the Claude pane paired with <pane>
-#   porter toggle pane <pane>  turn following off/on for one Claude pane
-#   porter toggle global       turn following off/on everywhere
 #
 # Pane options it keeps:
-#   Claude pane: @porter_editor, @porter_owned, @porter_last_file, @porter_last_line, @porter_coach
+#   agent pane: @porter_editor, @porter_owned, @porter_coach
 #   editor pane: @porter_claude, @porter_socket
 
 set -u
@@ -19,20 +16,6 @@ state_dir="${TMPDIR:-/tmp}/porter"
 opt() { tmux show -pqv -t "$1" "$2" 2>/dev/null; }
 
 alive() { [ -n "$1" ] && tmux display -p -t "$1" '#{pane_id}' >/dev/null 2>&1; }
-
-# Wrapped so unit tests can mock them; bach cannot mock the [ builtin.
-is_socket() { [ -n "$1" ] && [ -S "$1" ]; }
-is_file() { [ -f "$1" ]; }
-
-# A follower sitting at a hit-enter prompt answers no RPC, so an unbounded client hangs forever.
-remote() {
-  local sock=$1
-  shift
-  nvim --server "$sock" "$@" >/dev/null 2>&1 &
-  local pid=$!
-  (sleep 3 && kill -9 "$pid" 2>/dev/null) >/dev/null 2>&1 &
-  wait "$pid" 2>/dev/null
-}
 
 editor_of() {
   local id owner
@@ -46,179 +29,38 @@ editor_of() {
   fi
 }
 
-# Another live Claude in the window that shares this editor, for SessionEnd to hand it to.
-sharer_of() {
-  local claude=$1 editor=$2 id shared
-  while IFS='|' read -r id shared; do
-    [ "$id" != "$claude" ] && [ "$shared" = "$editor" ] && printf '%s' "$id" && return 0
-  done < <(tmux list-panes -t "$claude" -F '#{pane_id}|#{@porter_editor}' 2>/dev/null)
-  return 1
-}
-
-unpair() {
-  local editor
-  editor=$(opt "$1" @porter_editor)
-  if [ -n "$editor" ] && [ "$(opt "$editor" @porter_claude)" = "$1" ]; then
-    tmux set -pu -t "$editor" @porter_claude 2>/dev/null
-    tmux set -pu -t "$editor" @porter_socket 2>/dev/null
-  fi
-  tmux set -pu -t "$1" @porter_editor 2>/dev/null
-  tmux set -pu -t "$1" @porter_owned 2>/dev/null
-}
-
-# An nvim with porter loaded announces its socket in @porter_nvim. Claim the first one in the
-# Claude pane's window that no live Claude owns; failing that, share one a live Claude owns,
-# so a window never gets a second nvim.
-adopt_editor() {
-  local claude=$1 id sock owner spawned shared=""
-  while IFS='|' read -r id sock owner spawned; do
-    sock=${sock:-$spawned}
-    is_socket "$sock" || continue
-    if [ -n "$owner" ] && [ "$owner" != "$claude" ] && alive "$owner"; then
-      [ -n "$shared" ] || shared=$id
-      continue
-    fi
-    tmux set -p -t "$claude" @porter_editor "$id"
-    tmux set -p -t "$claude" @porter_owned 0
-    tmux set -p -t "$id" @porter_claude "$claude"
-    tmux set -p -t "$id" @porter_socket "$sock"
-    printf '%s' "$id"
-    return 0
-  done < <(tmux list-panes -t "$claude" -F '#{pane_id}|#{@porter_nvim}|#{@porter_claude}|#{@porter_socket}' 2>/dev/null)
-  [ -n "$shared" ] || return 1
-  tmux set -p -t "$claude" @porter_editor "$shared"
-  tmux set -p -t "$claude" @porter_owned 0
-  printf '%s' "$shared"
-}
-
 spawn_editor() {
-  local claude=$1 cwd=$2 file=${3:-} line=${4:-1}
+  local agent=$1 cwd=$2
   local sock id size
   mkdir -p "$state_dir"
-  sock="$state_dir/${claude#%}.sock"
+  sock="$state_dir/${agent#%}.sock"
   rm -f "$sock"
   size=$(tmux show -gqv @porter_editor_size)
   # shortmess A: an ATTENTION swap prompt would block every later RPC.
-  local args=(nvim --listen "$sock" --cmd 'set shortmess+=A' -c 'set autoread' -c 'autocmd FocusGained * checktime')
-  [ -n "$file" ] && args+=("+$line" "$file")
-  id=$(tmux split-window -h -b -d -l "${size:-50%}" -t "$claude" -c "$cwd" -P -F '#{pane_id}' "${args[@]}") || return 1
-  tmux set -p -t "$claude" @porter_editor "$id"
-  tmux set -p -t "$claude" @porter_owned 1
-  tmux set -p -t "$id" @porter_claude "$claude"
+  id=$(tmux split-window -h -b -d -l "${size:-50%}" -t "$agent" -c "$cwd" -P -F '#{pane_id}' \
+    nvim --listen "$sock" --cmd 'set shortmess+=A' -c 'set autoread' -c 'autocmd FocusGained * checktime') || return 1
+  tmux set -p -t "$agent" @porter_editor "$id"
+  tmux set -p -t "$agent" @porter_owned 1
+  tmux set -p -t "$id" @porter_claude "$agent"
   tmux set -p -t "$id" @porter_socket "$sock"
-  for _ in $(seq 30); do is_socket "$sock" && break; sleep 0.1; done
   printf '%s' "$id"
 }
 
-follow() {
-  local input claude event editor sock file needle line found cwd
-  input=$(cat)
-  [ -n "${TMUX_PANE:-}" ] || exit 0
-  # Claude started inside nvim (claudecode.nvim) already shows its edits there.
-  [ -z "${CLAUDE_CODE_SSE_PORT:-}" ] || exit 0
-  command -v jq >/dev/null 2>&1 || exit 0
-  command -v nvim >/dev/null 2>&1 || exit 0
-  claude=$TMUX_PANE
-  event=$(jq -r '.hook_event_name // empty' <<<"$input")
-
-  if [ "$event" = "SessionEnd" ]; then
-    [ "$(jq -r '.reason // empty' <<<"$input")" = "clear" ] && exit 0
-    editor=$(editor_of "$claude")
-    local heir
-    if [ -n "$editor" ] && [ "$(opt "$editor" @porter_claude)" = "$claude" ] && heir=$(sharer_of "$claude" "$editor"); then
-      tmux set -p -t "$editor" @porter_claude "$heir"
-      tmux set -p -t "$heir" @porter_owned "$(opt "$claude" @porter_owned)"
-      tmux set -pu -t "$claude" @porter_editor 2>/dev/null
-      tmux set -pu -t "$claude" @porter_owned 2>/dev/null
-      exit 0
-    fi
-    if [ -n "$editor" ] && [ "$(opt "$claude" @porter_owned)" = 1 ]; then
-      sock=$(opt "$editor" @porter_socket)
-      # Killing only the pane leaves the --embed server orphaned and spinning.
-      is_socket "$sock" && remote "$sock" --remote-send '<C-\><C-n>:qa!<CR>'
-      tmux kill-pane -t "$editor" 2>/dev/null
-      rm -f "$sock"
-    fi
-    unpair "$claude"
-    exit 0
-  fi
-
-  [ "$(opt "$claude" @porter_follow)" = "off" ] && exit 0
-  [ "$(tmux show -gqv @porter_follow)" = "off" ] && exit 0
-
-  case $(jq -r '.tool_name // empty' <<<"$input") in
-    Edit | Write | MultiEdit) file=$(jq -r '.tool_input.file_path // empty' <<<"$input") ;;
-    NotebookEdit) file=$(jq -r '.tool_input.notebook_path // empty' <<<"$input") ;;
-    *) exit 0 ;;
-  esac
-  is_file "$file" || exit 0
-
-  needle=$(jq -r '(.tool_input.new_string // .tool_input.edits[0].new_string // "") | split("\n") | map(select(test("\\S"))) | first // ""' <<<"$input")
-  line=1
-  if [ -n "$needle" ]; then
-    found=$(grep -nF -m1 -- "$needle" "$file" | cut -d: -f1)
-    [ -n "$found" ] && line=$found
-  fi
-  tmux set -p -t "$claude" @porter_last_file "$file"
-  tmux set -p -t "$claude" @porter_last_line "$line"
-
-  mkdir -p "$state_dir"
-  # Parallel subagent edits race to create the pane; mkdir is the lock.
-  # Global, not local: the EXIT trap runs after this function has returned.
-  porter_lock="$state_dir/${claude#%}.lock"
-  for _ in $(seq 50); do mkdir "$porter_lock" 2>/dev/null && break; sleep 0.1; done
-  trap 'rmdir "$porter_lock" 2>/dev/null' EXIT
-
-  editor=$(editor_of "$claude")
-  sock=""
-  [ -n "$editor" ] && sock=$(opt "$editor" @porter_socket)
-
-  if [ -z "$editor" ] || ! is_socket "$sock"; then
-    unpair "$claude"
-    if editor=$(adopt_editor "$claude"); then
-      sock=$(opt "$editor" @porter_socket)
-    else
-      cwd=$(jq -r '.cwd // empty' <<<"$input")
-      spawn_editor "$claude" "${cwd:-$PWD}" "$file" "$line" >/dev/null
-      exit 0
-    fi
-  fi
-
-  show_in_editor "$(opt "$editor" @porter_claude)" "$sock" "$file" "$line"
-}
-
-show_in_editor() {
-  local claude=$1 sock=$2 file=$3 line=$4
-  local esc=${file//\'/\'\'}
-  if [ "$(opt "$claude" @porter_owned)" = 1 ]; then
-    remote "$sock" --remote-expr \
-      "execute('silent! checktime | silent! drop +$line '..fnameescape('$esc')..' | normal! zz')"
-  else
-    # The user's own nvim decides whether moving is safe right now.
-    remote "$sock" --remote-expr \
-      "luaeval('require(\"porter\").reveal(_A[1], _A[2])', ['$esc', $line])"
-  fi
-}
-
 open() {
-  local claude=${1:-${TMUX_PANE:-}} editor file line
-  [ -n "$claude" ] || exit 1
-  local paired
-  paired=$(opt "$claude" @porter_claude)
+  local agent=${1:-${TMUX_PANE:-}} editor paired
+  [ -n "$agent" ] || exit 1
+  paired=$(opt "$agent" @porter_claude)
   if alive "$paired"; then
-    # Called from an editor pane: jump to its Claude.
+    # Called from an editor pane: jump to its agent.
     tmux select-pane -t "$paired"
     exit 0
   fi
-  editor=$(editor_of "$claude")
+  editor=$(editor_of "$agent")
   if [ -n "$editor" ]; then
     tmux select-pane -t "$editor"
     exit 0
   fi
-  file=$(opt "$claude" @porter_last_file)
-  line=$(opt "$claude" @porter_last_line)
-  is_file "$file" || file=""
-  editor=$(spawn_editor "$claude" "$(tmux display -p -t "$claude" '#{pane_current_path}')" "$file" "${line:-1}") || exit 1
+  editor=$(spawn_editor "$agent" "$(tmux display -p -t "$agent" '#{pane_current_path}')") || exit 1
   tmux select-pane -t "$editor"
 }
 
@@ -252,43 +94,14 @@ coach() {
   fi
 }
 
-toggle() {
-  case ${1:-} in
-    pane)
-      local target
-      target=$(opt "${2:-}" @porter_claude)
-      target=${target:-${2:-}}
-      if [ "$(opt "$target" @porter_follow)" = "off" ]; then
-        tmux set -pu -t "$target" @porter_follow
-        tmux display 'porter: following on (this pane)'
-      else
-        tmux set -p -t "$target" @porter_follow off
-        tmux display 'porter: following off (this pane)'
-      fi
-      ;;
-    global)
-      if [ "$(tmux show -gqv @porter_follow)" = "off" ]; then
-        tmux set -gu @porter_follow
-        tmux display 'porter: following on'
-      else
-        tmux set -g @porter_follow off
-        tmux display 'porter: following off (all panes)'
-      fi
-      ;;
-    *) echo "usage: porter toggle pane <pane_id> | global" >&2; exit 2 ;;
-  esac
-}
-
 main() {
   local cmd=${1:-}
   [ $# -gt 0 ] && shift
   case $cmd in
-    follow) follow ;;
     guard) guard ;;
     open) open "$@" ;;
     coach) coach "$@" ;;
-    toggle) toggle "$@" ;;
-    *) echo "usage: porter follow | guard | open <pane> | coach <pane> [on|off] | toggle pane <pane> | toggle global" >&2; exit 2 ;;
+    *) echo "usage: porter guard | open <pane> | coach <pane> [on|off]" >&2; exit 2 ;;
   esac
 }
 

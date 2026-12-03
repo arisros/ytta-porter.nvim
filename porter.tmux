@@ -18,5 +18,3 @@ bind_if() {
 
 bind_if "$(key @porter-key-open N)" "'$bin' open '#{pane_id}'"
 bind_if "$(key @porter-key-coach G)" "'$bin' coach '#{pane_id}'"
-bind_if "$(key @porter-key-follow F)" "'$bin' toggle pane '#{pane_id}'"
-bind_if "$(key @porter-key-follow-global C-f)" "'$bin' toggle global"

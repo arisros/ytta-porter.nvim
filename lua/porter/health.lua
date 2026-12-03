@@ -21,11 +21,19 @@ function M.check()
   else
     h.error("hook script missing or not executable: " .. bin)
   end
+  local ytta = require("porter.ytta").bin()
+  if ytta then
+    h.ok("ytta " .. ytta .. ": agents of every kind, and their edits open here")
+  else
+    h.warn("ytta not found: only Claude panes are found, and agents' edits will not open in nvim", {
+      "install the ytta tmux plugin (github.com/arisros/ytta) and turn on editor follow with prefix F",
+    })
+  end
   local res = vim.system({ "claude", "plugin", "list" }, { text = true }):wait()
   if res.code == 0 and (res.stdout or ""):find("porter") then
-    h.ok("Claude Code plugin 'porter' installed (hooks active)")
+    h.ok("Claude Code plugin 'porter' installed (coach mode guard active)")
   else
-    h.warn("Claude Code plugin 'porter' not found: edits will not open in nvim and coach mode cannot block edits", {
+    h.warn("Claude Code plugin 'porter' not found: coach mode cannot block Claude's edits", {
       "claude plugin marketplace add <path or repo of porter.nvim>",
       "claude plugin install porter@porter",
     })

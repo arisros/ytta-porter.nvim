@@ -1,4 +1,5 @@
 local config = require("porter.config")
+local ytta = require("porter.ytta")
 
 local M = {}
 
@@ -39,18 +40,40 @@ function M.claude_cwd(pane)
   return info and info.path or vim.fn.getcwd()
 end
 
---- Claude panes in this window, except our own pane.
-function M.window_claudes()
+--- Agent panes in this window, except our own: every agent ytta tracks, else Claude found by its process name.
+function M.window_agents()
   local me = M.me()
   local out = M.run({ "list-panes", "-t", me, "-F", "#{pane_id}\t#{pane_current_command}\t#{pane_title}" })
-  local found = {}
+  local here, claudes = {}, {}
   for line in out:gmatch("[^\n]+") do
     local id, cmd, title = line:match("^(%S+)\t([^\t]*)\t(.*)$")
-    if id and id ~= me and M.is_claude_cmd(cmd) then
-      found[#found + 1] = { id = id, title = title }
+    if id and id ~= me then
+      here[id] = true
+      if M.is_claude_cmd(cmd) then
+        claudes[#claudes + 1] = { id = id, title = title, agent = "claude" }
+      end
+    end
+  end
+  local agents = ytta.agents()
+  if not agents then
+    return claudes
+  end
+  local found = {}
+  for _, a in ipairs(agents) do
+    if here[a.pane] then
+      found[#found + 1] = { id = a.pane, title = a.name, agent = a.agent, state = a.state }
     end
   end
   return found
+end
+
+local function listed(list, pane)
+  for _, item in ipairs(list) do
+    if item.id == pane then
+      return true
+    end
+  end
+  return false
 end
 
 function M.pair(claude)
@@ -67,18 +90,15 @@ function M.pair(claude)
   end
 end
 
---- The paired Claude, else the only Claude in this window, else ask. nil when there is none.
+--- The paired agent, else the only agent in this window, else ask. nil when there is none.
 ---@param cb fun(pane: string?)
 function M.find(cb)
   local me = M.me()
+  local list = M.window_agents()
   local paired = M.opt(me, "@porter_claude")
-  if paired ~= "" then
-    local info = pane_info(paired)
-    if info and M.is_claude_cmd(info.cmd) then
-      return cb(paired)
-    end
+  if paired ~= "" and listed(list, paired) then
+    return cb(paired)
   end
-  local list = M.window_claudes()
   if #list == 0 then
     return cb(nil)
   end
@@ -87,9 +107,9 @@ function M.find(cb)
     return cb(list[1].id)
   end
   vim.ui.select(list, {
-    prompt = "Send to which Claude?",
+    prompt = "Send to which agent?",
     format_item = function(item)
-      return ("%s %s"):format(item.id, item.title)
+      return ("%s %s · %s"):format(item.id, item.agent, item.title)
     end,
   }, function(choice)
     if choice then
@@ -114,8 +134,11 @@ function M.spawn(prompt)
   return out
 end
 
---- Paste as one bracketed paste so newlines do not submit early, then submit.
+--- Through ytta when it is installed, which submits the way each agent expects; else one bracketed paste and Enter.
 function M.send(pane, text)
+  if ytta.send(pane, text) then
+    return
+  end
   M.run({ "load-buffer", "-b", "porter", "-" }, text)
   M.run({ "paste-buffer", "-p", "-d", "-b", "porter", "-t", pane })
   vim.defer_fn(function()

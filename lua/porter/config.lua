@@ -6,9 +6,11 @@ M.defaults = {
   claude_size = "40%",
   -- Reload buffers changed on disk (by Claude) on focus, buffer enter and idle.
   autoreload = true,
-  -- When Claude edits a file and this nvim is its editor: "open" jumps there unless you are
-  -- typing or the current buffer has unsaved changes; "notify" only reports it.
+  -- When ytta reports an agent's edit to this nvim: "open" jumps there unless you are
+  -- typing or the current buffer has unsaved changes; "notify" only lists it.
   follow = "open",
+  -- The ytta binary; nil finds the one ytta's tmux plugin recorded, then ytta on PATH.
+  ytta_cmd = nil,
   ask_prefix = "Explain only, do not edit files.",
   coach_prefix = "Coach me: do not edit files, I will type the change myself.",
   coach_levels = {

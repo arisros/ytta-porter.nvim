@@ -36,7 +36,7 @@ function M.coach_on()
   return claude ~= "" and tmux.opt(claude, "@porter_coach") == "on"
 end
 
---- Send `body` about the scope to the paired Claude, starting one if there is none.
+--- Send `body` about the scope to the paired agent, starting Claude if there is none.
 local function dispatch(sc, body)
   tmux.find(function(pane)
     if pane then
@@ -104,7 +104,7 @@ end
 
 function M.ask(question, range)
   with_scope(range, function(sc)
-    input("Ask Claude: ", question, function(q)
+    input("Ask the agent: ", question, function(q)
       dispatch(sc, config.options.ask_prefix .. " " .. q)
     end)
   end)
@@ -131,7 +131,7 @@ function M.act(name, range)
     local presets = vim.list_extend(vim.deepcopy(config.options.presets), {
       { name = "custom", label = "Custom", custom = true },
     })
-    pick(presets, "Claude, do", name, function(item)
+    pick(presets, "Agent, do", name, function(item)
       local function go(text)
         if item.diagnostics then
           local diags = scope.diagnostics(sc)
@@ -183,7 +183,7 @@ function M.focus()
     if pane then
       tmux.run({ "select-pane", "-t", pane })
     else
-      notify("no Claude pane in this window", vim.log.levels.WARN)
+      notify("no agent pane in this window", vim.log.levels.WARN)
     end
   end)
 end
@@ -195,6 +195,7 @@ local subcommands = {
   check = function(_, r) M.check(r) end,
   coach = function(a) M.coach(a ~= "" and a or nil) end,
   focus = function() M.focus() end,
+  edits = function(a) M.show_edits(a) end,
 }
 
 local function complete(arglead, line)
@@ -209,6 +210,8 @@ local function complete(arglead, line)
     list = vim.tbl_map(function(p) return p.name end, config.options.coach_levels)
   elseif words[2] == "coach" then
     list = { "on", "off" }
+  elseif words[2] == "edits" then
+    list = edit_agents()
   else
     return {}
   end
@@ -216,28 +219,94 @@ local function complete(arglead, line)
   return vim.tbl_filter(function(w) return vim.startswith(w, arglead) end, list)
 end
 
---- Called by `porter follow` over RPC when Claude edits a file. Returns at once so the hook never waits on the UI.
-function M.reveal(file, line)
+--- Every edit ytta reported to this nvim, oldest first: file, line, agent (short), label (agent, session, branch), time.
+M.edits = {}
+
+local function add_to_quickfix(item)
+  local id = vim.g.ytta_qf_id
+  if id and vim.fn.getqflist({ id = id }).id == id then
+    vim.fn.setqflist({}, "a", { id = id, items = { item } })
+  else
+    vim.fn.setqflist({}, " ", { title = "ytta edits", items = { item } })
+    vim.g.ytta_qf_id = vim.fn.getqflist({ id = 0 }).id
+  end
+end
+
+local function winbar(text, hl)
+  vim.api.nvim_set_hl(0, "YttaFollow", { default = true, link = "WinBar" })
+  vim.api.nvim_set_hl(0, "YttaConflict", { default = true, ctermfg = 15, ctermbg = 1, fg = "#ffffff", bg = "#cc3333", bold = true })
+  local win = vim.api.nvim_get_current_win()
+  text = vim.fn.strcharpart(text, 0, vim.api.nvim_win_get_width(win) - 1)
+  vim.wo[win].winbar = "%#" .. hl .. "#" .. (text:gsub("%%", "%%%%"))
+end
+
+--- Called by ytta over RPC for each edit an agent makes. Returns at once so ytta never waits on the UI.
+---@param ev {file: string, line: integer, agent: string, label: string, move: boolean}
+function M.on_edit(ev)
   vim.schedule(function()
+    M.edits[#M.edits + 1] = { file = ev.file, line = ev.line, agent = ev.agent, label = ev.label, time = os.time() }
+    add_to_quickfix({ filename = ev.file, lnum = ev.line, text = ev.label })
     vim.cmd("silent! checktime")
+    local buf = vim.fn.bufnr(ev.file)
+    local clash = buf > 0 and vim.bo[buf].modified
     local mode = vim.api.nvim_get_mode()
-    local busy = mode.blocking
-      or mode.mode ~= "n"
-      or vim.bo.buftype ~= ""
-      or (vim.bo.modified and vim.api.nvim_buf_get_name(0) ~= file)
-    if config.options.follow ~= "open" or busy then
-      notify(("Claude edited %s:%d"):format(vim.fn.fnamemodify(file, ":~:."), line))
+    local typing = mode.blocking or mode.mode ~= "n"
+    local busy = typing or vim.bo.buftype ~= "" or (vim.bo.modified and vim.api.nvim_buf_get_name(0) ~= ev.file)
+    local moved = false
+    if ev.move and config.options.follow == "open" and not busy then
+      local shortmess = vim.o.shortmess
+      vim.opt.shortmess:append("A")
+      moved = pcall(vim.cmd, ("drop +%d %s"):format(ev.line, vim.fn.fnameescape(ev.file)))
+      vim.o.shortmess = shortmess
+      if moved then
+        vim.cmd("normal! zz")
+      end
+    end
+    local where = vim.fn.fnamemodify(ev.file, ":t") .. ":" .. ev.line
+    if clash then
+      winbar(" ⚠ " .. where .. " changed by " .. ev.agent .. ", yours unsaved: :e! theirs, :w! yours", "YttaConflict")
       return
     end
-    local shortmess = vim.o.shortmess
-    vim.opt.shortmess:append("A")
-    local ok = pcall(vim.cmd, ("drop +%d %s"):format(line, vim.fn.fnameescape(file)))
-    vim.o.shortmess = shortmess
-    if ok then
-      vim.cmd("normal! zz")
+    local tail = ""
+    if not ev.move then
+      tail = " · queued"
+    elseif typing then
+      tail = " · you are typing"
+    elseif not moved then
+      tail = " · :Porter edits"
     end
+    winbar(" " .. where .. "  " .. ev.agent .. tail, "YttaFollow")
   end)
   return 0
+end
+
+--- Open the edits ytta reported in the quickfix window, only those whose agent matches `filter` when given.
+function M.show_edits(filter)
+  local items = {}
+  for _, e in ipairs(M.edits) do
+    if not filter or filter == "" or e.agent:find(filter, 1, true) or e.label:find(filter, 1, true) then
+      items[#items + 1] = { filename = e.file, lnum = e.line, text = e.label }
+    end
+  end
+  if #items == 0 then
+    notify(filter and filter ~= "" and ("no edits by %s"):format(filter) or "no agent edits yet")
+    return
+  end
+  local title = "ytta edits" .. ((filter and filter ~= "") and (": " .. filter) or "")
+  vim.fn.setqflist({}, " ", { title = title, items = items })
+  vim.cmd("copen")
+end
+
+local function edit_agents()
+  local seen, list = {}, {}
+  for _, e in ipairs(M.edits) do
+    local name = e.agent:gsub("^%S+%s+", "")
+    if not seen[name] then
+      seen[name] = true
+      list[#list + 1] = name
+    end
+  end
+  return list
 end
 
 local function announce()
@@ -262,12 +331,12 @@ function M.setup(opts)
     local sub, rest = cmd.args:match("^(%S+)%s*(.*)$")
     local fn = subcommands[sub or ""]
     if not fn then
-      notify("usage: Porter ask|do|suggest|check|coach|focus", vim.log.levels.WARN)
+      notify("usage: Porter ask|do|suggest|check|coach|focus|edits", vim.log.levels.WARN)
       return
     end
     local range = cmd.range > 0 and { line1 = cmd.line1, line2 = cmd.line2 } or nil
     fn(rest, range)
-  end, { nargs = "+", range = true, complete = complete, desc = "Ask or instruct Claude about the code under the cursor" })
+  end, { nargs = "+", range = true, complete = complete, desc = "Ask or instruct an agent about the code under the cursor, or review its edits" })
 
   if config.options.autoreload then
     vim.o.autoread = true
