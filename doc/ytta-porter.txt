@@ -1,0 +1,122 @@
+*ytta-porter.txt*  The nvim client for ytta
+
+==============================================================================
+CONTENTS                                                *ytta-porter*
+
+  1. Introduction ............................ |ytta-porter-intro|
+  2. Commands ................................ |ytta-porter-commands|
+  3. Starting an agent ....................... |ytta-porter-agent|
+  4. Reviewing edits ......................... |ytta-porter-edits|
+  5. Coach mode .............................. |ytta-porter-coach|
+  6. Options ................................. |ytta-porter-options|
+  7. tmux keys ............................... |ytta-porter-tmux|
+
+==============================================================================
+1. INTRODUCTION                                         *ytta-porter-intro*
+
+ytta-porter talks to the coding agents in your tmux window from the code you
+are reading, and shows what they edit as they edit it. Agents come from ytta
+(https://github.com/arisros/ytta), which tracks Claude Code, Codex, Gemini
+CLI, Antigravity, opencode and others. Without ytta, only Claude panes are
+found and edits do not open.
+
+Run |:checkhealth| ytta_porter to see what it found.
+
+==============================================================================
+2. COMMANDS                                             *ytta-porter-commands*
+
+                                                        *:YttaPorter*
+:YttaPorter ask [question]                              *:YttaPorter-ask*
+        Explain the scope. The agent is told not to edit.
+
+:YttaPorter do [fix|refactor|diagnostics|tests|custom]  *:YttaPorter-do*
+        Have the agent change the scope. `diagnostics` attaches the LSP
+        messages in range.
+
+:YttaPorter suggest [hint|steps|snippet]                *:YttaPorter-suggest*
+        A hint, the steps, or a snippet for you to type.
+
+:YttaPorter check                                       *:YttaPorter-check*
+        Review what you typed in the scope.
+
+:YttaPorter edits [agent]                               *:YttaPorter-edits*
+        The edits ytta reported, in the quickfix list; only one agent's when
+        named.
+
+:YttaPorter agent [name]                                *:YttaPorter-agent*
+        Pick the agent to start when a window has none. Saved.
+
+:YttaPorter coach [on|off]                              *:YttaPorter-coach*
+        Toggle coach mode on the paired Claude.
+
+:YttaPorter focus                                       *:YttaPorter-focus*
+        Jump to the paired agent.
+
+The scope is the visual selection or command range, else the function or
+method around the cursor, else the cursor line. It reaches the agent as
+`@path#Lstart-end`.
+
+The agent is the one paired with this pane, else the only agent in the tmux
+window, else a picker. With ytta the prompt goes through `ytta send`.
+
+==============================================================================
+3. STARTING AN AGENT                                    *ytta-porter-agent*
+
+When the window has no agent, one starts on the right: `agent` from your
+config, else the one picked last, else ytta-porter asks once (installed
+agents only) and remembers it. Claude Code and Codex take the first prompt as
+an argument; the others get it through `ytta send` once ytta sees their
+session begin.
+
+==============================================================================
+4. REVIEWING EDITS                                      *ytta-porter-edits*
+
+With ytta's editor follow on (`prefix F` in an agent's pane), each edit
+reaches ytta-porter. The agent you focused last moves the cursor to the
+changed line, never while you type or while another buffer has unsaved
+changes. The |winbar| names the file and the agent, and turns red when an
+agent changed a file you have unsaved edits in. Every edit goes to the
+`ytta edits` |quickfix| list.
+
+==============================================================================
+5. COACH MODE                                           *ytta-porter-coach*
+
+Claude suggests, you type. Needs the Claude Code plugin
+`ytta-porter@ytta-porter`, whose hook blocks Claude's file edits while coach
+mode is on. Writes through Bash are not blocked; the prompt asks Claude not
+to. Other agents have no such hook yet.
+
+==============================================================================
+6. OPTIONS                                              *ytta-porter-options*
+
+>lua
+    require("ytta_porter").setup({
+      agents = {
+        claude = { cmd = "claude", prompt_arg = true },
+        codex = { cmd = "codex", prompt_arg = true },
+        gemini = { cmd = "gemini" },
+        agy = { cmd = "agy" },
+        opencode = { cmd = "opencode" },
+      },
+      agent = nil,         -- nil asks once and remembers
+      agent_size = "40%",  -- width of a started agent's pane
+      autoreload = true,   -- reload buffers an agent changed
+      follow = "open",     -- "notify" never moves the cursor
+      ytta_cmd = nil,      -- nil finds ytta's own binary
+    })
+<
+The prompts and presets are in `lua/ytta_porter/config.lua`.
+
+==============================================================================
+7. TMUX KEYS                                            *ytta-porter-tmux*
+
+With tpm: `set -g @plugin 'arisros/ytta-porter.nvim'`
+
+  prefix N   from an agent, open or focus its editor; from the editor, jump
+             to the agent (`@ytta-porter-key-open`)
+  prefix G   toggle coach mode (`@ytta-porter-key-coach`)
+
+Set an option to "" to leave that key unbound. `@ytta-porter-editor-size`
+(default 50%) sizes the editor pane.
+
+ vim:tw=78:ts=8:ft=help:norl:
