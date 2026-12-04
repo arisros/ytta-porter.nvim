@@ -1,0 +1,7 @@
+# Written by the plugin manager's :helptags.
+/doc/tags
+
+.DS_Store
+.idea/
+.vscode/
+*.swp
