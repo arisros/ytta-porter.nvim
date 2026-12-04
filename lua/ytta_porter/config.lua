@@ -26,7 +26,11 @@ M.defaults = {
   coach_levels = {
     { name = "hint", label = "Hint", text = "Give one hint that points me in the right direction, no code." },
     { name = "steps", label = "Steps", text = "Give the steps to make the change, with names of what to touch, but no full code." },
-    { name = "snippet", label = "Snippet", text = "Show the change as a short snippet or diff for me to type, then explain why in two lines." },
+    {
+      name = "snippet",
+      label = "Snippet",
+      text = "Show the change as a short snippet or diff for me to type, then explain why in two lines.",
+    },
   },
   check_prompt = "I typed a change in the referenced code. Review it: say what is wrong or missing and why. Do not edit files.",
   presets = {

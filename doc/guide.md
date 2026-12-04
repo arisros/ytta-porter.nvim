@@ -106,7 +106,8 @@ Uninstall the old Claude plugin (`claude plugin uninstall porter@porter`) before
 
 ```sh
 make test       # lua specs, bach unit tests for bin/ytta-porter, then the tmux integration suite (-L ytta-porter-test)
-make lint       # shellcheck
+make lint       # shellcheck, stylua --check and luacheck
+make fmt        # stylua
 make validate   # claude plugin validate
 ```
 
