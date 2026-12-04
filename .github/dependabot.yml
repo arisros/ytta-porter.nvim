@@ -1,9 +1,12 @@
 # Keeps the SHA-pinned actions current.
+# The cooldown leaves a week for a hijacked release to be caught and yanked.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: chore(ci)
