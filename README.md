@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-lockup-dark.svg">
-    <img alt="ytta-porter" src="docs/img/logo-lockup-light.svg" width="300">
+    <source media="(prefers-color-scheme: dark)" srcset="doc/img/logo-lockup-dark.svg">
+    <img alt="ytta-porter" src="doc/img/logo-lockup-light.svg" width="300">
   </picture>
 </h1>
 
@@ -47,7 +47,7 @@ With no agent in the window, `<leader>aq` asks once which one to start and remem
 
 ## Learn more
 
-The [guide](docs/guide.md) has every command, how the agent is picked and started, coach mode, tmux keys, options, upgrading from porter.nvim, and development.
+The [guide](doc/guide.md) (or `:help ytta-porter` in nvim) has every command, how the agent is picked and started, coach mode, tmux keys, options, upgrading from porter.nvim, and development.
 
 Named after the porters on Rinjani, who carry the load beside you so you can keep your eyes on the trail. The logo is ytta's panes hung from a porter's bamboo pole, its ends the `<` `>` of the code you carry back and forth.
 
