@@ -130,7 +130,18 @@ function M.spawn(prompt, cb)
     local a = config.options.agents[name]
     local cmd = a.prompt_arg and (a.cmd .. " " .. vim.fn.shellescape(prompt)) or a.cmd
     local out, code = M.run({
-      "split-window", "-h", "-l", config.options.agent_size, "-t", M.me(), "-c", vim.fn.getcwd(), "-P", "-F", "#{pane_id}", cmd,
+      "split-window",
+      "-h",
+      "-l",
+      config.options.agent_size,
+      "-t",
+      M.me(),
+      "-c",
+      vim.fn.getcwd(),
+      "-P",
+      "-F",
+      "#{pane_id}",
+      cmd,
     })
     if code ~= 0 or out == "" then
       return cb(nil, "could not start " .. name)

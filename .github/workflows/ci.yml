@@ -52,4 +52,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: install stylua and luacheck
+        env:
+          STYLUA: v2.1.0
+          STYLUA_SHA256: 66a8e8d68003848d23bd7dfca95e3d0e7b96bd19658879b1f8b39d992f3be331
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/stylua.zip" "https://github.com/JohnnyMorganz/StyLua/releases/download/$STYLUA/stylua-linux-x86_64.zip"
+          echo "$STYLUA_SHA256  $RUNNER_TEMP/stylua.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/stylua.zip" -d "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          sudo apt-get update && sudo apt-get install -y lua-check
       - run: make lint

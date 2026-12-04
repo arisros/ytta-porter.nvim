@@ -209,14 +209,30 @@ function M.focus()
 end
 
 local subcommands = {
-  ask = function(a, r) M.ask(a, r) end,
-  ["do"] = function(a, r) M.act(a, r) end,
-  suggest = function(a, r) M.suggest(a, r) end,
-  check = function(_, r) M.check(r) end,
-  coach = function(a) M.coach(a ~= "" and a or nil) end,
-  focus = function() M.focus() end,
-  edits = function(a) M.show_edits(a) end,
-  agent = function(a) M.choose_agent(a) end,
+  ask = function(a, r)
+    M.ask(a, r)
+  end,
+  ["do"] = function(a, r)
+    M.act(a, r)
+  end,
+  suggest = function(a, r)
+    M.suggest(a, r)
+  end,
+  check = function(_, r)
+    M.check(r)
+  end,
+  coach = function(a)
+    M.coach(a ~= "" and a or nil)
+  end,
+  focus = function()
+    M.focus()
+  end,
+  edits = function(a)
+    M.show_edits(a)
+  end,
+  agent = function(a)
+    M.choose_agent(a)
+  end,
 }
 
 local function complete(arglead, line)
@@ -225,10 +241,14 @@ local function complete(arglead, line)
   if #words <= 2 then
     list = vim.tbl_keys(subcommands)
   elseif words[2] == "do" then
-    list = vim.tbl_map(function(p) return p.name end, config.options.presets)
+    list = vim.tbl_map(function(p)
+      return p.name
+    end, config.options.presets)
     list[#list + 1] = "custom"
   elseif words[2] == "suggest" then
-    list = vim.tbl_map(function(p) return p.name end, config.options.coach_levels)
+    list = vim.tbl_map(function(p)
+      return p.name
+    end, config.options.coach_levels)
   elseif words[2] == "coach" then
     list = { "on", "off" }
   elseif words[2] == "edits" then
@@ -239,7 +259,9 @@ local function complete(arglead, line)
     return {}
   end
   table.sort(list)
-  return vim.tbl_filter(function(w) return vim.startswith(w, arglead) end, list)
+  return vim.tbl_filter(function(w)
+    return vim.startswith(w, arglead)
+  end, list)
 end
 
 --- Every edit ytta reported to this nvim, oldest first: file, line, agent (short), label (agent, session, branch), time.
@@ -360,7 +382,12 @@ function M.setup(opts)
     end
     local range = cmd.range > 0 and { line1 = cmd.line1, line2 = cmd.line2 } or nil
     fn(rest, range)
-  end, { nargs = "+", range = true, complete = complete, desc = "Ask or instruct an agent about the code under the cursor, or review its edits" })
+  end, {
+    nargs = "+",
+    range = true,
+    complete = complete,
+    desc = "Ask or instruct an agent about the code under the cursor, or review its edits",
+  })
 
   if config.options.autoreload then
     vim.o.autoread = true
